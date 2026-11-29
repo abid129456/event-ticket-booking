@@ -1,15 +1,18 @@
 import cors from "cors";
-import express, { Application, NextFunction, Request, Response } from "express";
+import express, { Application, Request, Response } from "express";
+import rateLimit from "express-rate-limit";
 import helmet from "helmet";
 import morgan from "morgan";
+import { ENV } from "./config/env.js";
+import { globalErrorHandler, notFoundHandler } from "./middleware/error.middleware.js";
 import authRoutes from "./routes/auth.routes.js";
-import eventRoutes from "./routes/event.routes.js";
 import bookingRoutes from "./routes/booking.routes.js";
-import paymentRoutes from "./routes/payment.routes.js";
-import guestRoutes from "./routes/guest.routes.js";
 import couponRoutes from "./routes/coupon.routes.js";
-
-// import { userRoutes } from "./modules/user/user.routes.js";
+import eventRoutes from "./routes/event.routes.js";
+import guestRoutes from "./routes/guest.routes.js";
+import paymentRoutes from "./routes/payment.routes.js";
+import userRoutes from "./routes/user.routes.js";
+import { sendResponse } from "./utils/response.js";
 
 const app: Application = express();
 
@@ -17,48 +20,70 @@ const app: Application = express();
 app.use(helmet());
 
 // CORS
-app.use(cors());
+app.use(
+    cors({
+        origin: ENV.CORS_ORIGIN === "*" ? true : ENV.CORS_ORIGIN.split(",").map((o) => o.trim()),
+        credentials: true,
+    })
+);
+
+// Rate limiting
+const apiLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 200,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: {
+        success: false,
+        message: "Too many requests, please try again later",
+    },
+});
+
+const authLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 30,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: {
+        success: false,
+        message: "Too many authentication attempts, please try again later",
+    },
+});
+
+app.use("/api", apiLimiter);
 
 // HTTP request logger
-app.use(morgan("dev"));
+if (ENV.NODE_ENV !== "test") {
+    app.use(morgan("dev"));
+}
 
 // Body parsers
-app.use(express.json());
+app.use(express.json({ limit: "1mb" }));
 app.use(express.urlencoded({ extended: true }));
 
 // Health check
-app.get("/health", (req: Request, res: Response) => {
-    res.status(200).json({
-        status: "OK",
-        timestamp: new Date().toISOString(),
+app.get("/health", (_req: Request, res: Response) => {
+    sendResponse(res, {
+        statusCode: 200,
+        message: "Server is healthy",
+        data: {
+            status: "OK",
+            timestamp: new Date().toISOString(),
+        },
     });
 });
 
 // API routes
-// app.use("/api/v1/users", userRoutes);
-app.use("/api/auth", authRoutes);
-app.use("/api/events", eventRoutes)
-app.use("/api/bookings", bookingRoutes)
+app.use("/api/auth", authLimiter, authRoutes);
+app.use("/api/users", userRoutes);
+app.use("/api/events", eventRoutes);
+app.use("/api/bookings", bookingRoutes);
 app.use("/api/payments", paymentRoutes);
 app.use("/api/guests", guestRoutes);
 app.use("/api/coupons", couponRoutes);
 
-// 404 handler
-app.use((req: Request, res: Response) => {
-    res.status(404).json({
-        success: false,
-        message: `Cannot ${req.method} ${req.originalUrl}`,
-    });
-});
-
-// Global error handler
-app.use((err: Error, req: Request, res: Response, next: NextFunction) => {
-    console.error(err);
-
-    res.status(500).json({
-        success: false,
-        message: err.message || "Internal Server Error",
-    });
-});
+// 404 & Global error handlers
+app.use(notFoundHandler);
+app.use(globalErrorHandler);
 
 export default app;

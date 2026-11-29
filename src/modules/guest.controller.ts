@@ -1,24 +1,24 @@
-
-import { Request, Response } from "express";
+import { NextFunction, Request, Response } from "express";
 import { prisma } from "../config/prisma.js";
+import { AuthRequest } from "../middleware/auth.middleware.js";
+import { AppError } from "../utils/AppError.js";
+import { assertEventOwnership } from "../utils/ownership.js";
+import { getParamString } from "../utils/params.js";
+import { sendResponse } from "../utils/response.js";
 
-// Create Guest
-export const createGuest = async (req: Request, res: Response) => {
+export const createGuest = async (
+    req: AuthRequest,
+    res: Response,
+    next: NextFunction
+): Promise<void> => {
     try {
-        const {
-            name,
-            designation,
-            company,
-            shortDescription,
-            eventId
-        } = req.body;
-
-        if (!name || !designation || !company || !shortDescription || !eventId) {
-            return res.status(400).json({
-                success: false,
-                message: "All fields are required"
-            });
+        if (!req.user?.id) {
+            throw new AppError(401, "Unauthorized");
         }
+
+        const { name, designation, company, shortDescription, eventId } = req.body;
+
+        await assertEventOwnership(eventId, req.user.id);
 
         const guest = await prisma.guest.create({
             data: {
@@ -26,149 +26,150 @@ export const createGuest = async (req: Request, res: Response) => {
                 designation,
                 company,
                 shortDescription,
-                eventId
-            }
+                eventId,
+            },
         });
 
-        return res.status(201).json({
-            success: true,
+        sendResponse(res, {
+            statusCode: 201,
             message: "Guest created successfully",
-            data: guest
+            data: guest,
         });
-
     } catch (error) {
-        return res.status(500).json({
-            success: false,
-            message: "Failed to create guest"
-        });
+        next(error);
     }
 };
 
-
-
-// Get All Guests
-export const getGuests = async (req: Request, res: Response) => {
+export const getGuests = async (
+    req: Request,
+    res: Response,
+    next: NextFunction
+): Promise<void> => {
     try {
+        const eventId = typeof req.query.eventId === "string" ? req.query.eventId : undefined;
+
         const guests = await prisma.guest.findMany({
+            where: eventId ? { eventId } : undefined,
             orderBy: {
-                createdAt: "desc"
-            }
+                createdAt: "desc",
+            },
         });
 
-        return res.status(200).json({
-            success: true,
+        sendResponse(res, {
+            statusCode: 200,
             message: "Guests retrieved successfully",
-            data: guests
+            data: guests,
         });
-
     } catch (error) {
-        return res.status(500).json({
-            success: false,
-            message: "Failed to get guests"
-        });
+        next(error);
     }
 };
 
-
-
-// Get Guest By ID
-export const getGuestById = async (req: Request, res: Response) => {
+export const getGuestById = async (
+    req: Request,
+    res: Response,
+    next: NextFunction
+): Promise<void> => {
     try {
-        const { id } = req.params;
+        const id = getParamString(req, "id");
 
         const guest = await prisma.guest.findUnique({
-            where: { id }
+            where: { id },
         });
 
         if (!guest) {
-            return res.status(404).json({
-                success: false,
-                message: "Guest not found"
-            });
+            throw new AppError(404, "Guest not found");
         }
 
-        return res.status(200).json({
-            success: true,
+        sendResponse(res, {
+            statusCode: 200,
             message: "Guest retrieved successfully",
-            data: guest
+            data: guest,
         });
-
     } catch (error) {
-        return res.status(500).json({
-            success: false,
-            message: "Failed to get guest"
-        });
+        next(error);
     }
 };
 
-
-
-// Update Guest patch
-export const patchUpdateGuest = async (req: Request, res: Response) => {
+export const patchUpdateGuest = async (
+    req: AuthRequest,
+    res: Response,
+    next: NextFunction
+): Promise<void> => {
     try {
-        const { id } = req.params;
+        if (!req.user?.id) {
+            throw new AppError(401, "Unauthorized");
+        }
 
-        const guest = await prisma.guest.findUnique({
-            where: { id }
+        const id = getParamString(req, "id");
+
+        const existingGuest = await prisma.guest.findUnique({
+            where: { id },
         });
 
-        if (!guest) {
-            return res.status(404).json({
-                success: false,
-                message: "Guest not found"
-            });
+        if (!existingGuest) {
+            throw new AppError(404, "Guest not found");
+        }
+
+        await assertEventOwnership(existingGuest.eventId, req.user.id);
+
+        const { name, designation, company, shortDescription, eventId } = req.body;
+        if (eventId && eventId !== existingGuest.eventId) {
+            await assertEventOwnership(eventId, req.user.id);
         }
 
         const updatedGuest = await prisma.guest.update({
             where: { id },
-            data: req.body
+            data: {
+                ...(name !== undefined && { name }),
+                ...(designation !== undefined && { designation }),
+                ...(company !== undefined && { company }),
+                ...(shortDescription !== undefined && { shortDescription }),
+                ...(eventId !== undefined && { eventId }),
+            },
         });
 
-        return res.status(200).json({
-            success: true,
+        sendResponse(res, {
+            statusCode: 200,
             message: "Guest updated successfully",
-            data: updatedGuest
+            data: updatedGuest,
         });
-
     } catch (error) {
-        return res.status(500).json({
-            success: false,
-            message: "Failed to update guest"
-        });
+        next(error);
     }
 };
 
-
-
-// Delete Guest
-export const deleteGuest = async (req: Request, res: Response) => {
+export const deleteGuest = async (
+    req: AuthRequest,
+    res: Response,
+    next: NextFunction
+): Promise<void> => {
     try {
-        const { id } = req.params;
+        if (!req.user?.id) {
+            throw new AppError(401, "Unauthorized");
+        }
+
+        const id = getParamString(req, "id");
 
         const guest = await prisma.guest.findUnique({
-            where: { id }
+            where: { id },
         });
 
         if (!guest) {
-            return res.status(404).json({
-                success: false,
-                message: "Guest not found"
-            });
+            throw new AppError(404, "Guest not found");
         }
 
+        await assertEventOwnership(guest.eventId, req.user.id);
+
         await prisma.guest.delete({
-            where: { id }
+            where: { id },
         });
 
-        return res.status(200).json({
-            success: true,
-            message: "Guest deleted successfully"
+        sendResponse(res, {
+            statusCode: 200,
+            message: "Guest deleted successfully",
         });
-
     } catch (error) {
-        return res.status(500).json({
-            success: false,
-            message: "Failed to delete guest"
-        });
+        next(error);
     }
 };

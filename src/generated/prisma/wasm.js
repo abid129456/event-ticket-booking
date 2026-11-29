@@ -136,7 +136,10 @@ exports.Prisma.EventScalarFieldEnum = {
   location: 'location',
   price: 'price',
   seat: 'seat',
+  totalSeats: 'totalSeats',
+  availableSeats: 'availableSeats',
   banner: 'banner',
+  organizerId: 'organizerId',
   createdAt: 'createdAt',
   updatedAt: 'updatedAt'
 };
@@ -165,7 +168,10 @@ exports.Prisma.BookingScalarFieldEnum = {
   id: 'id',
   userId: 'userId',
   status: 'status',
+  quantity: 'quantity',
+  totalPrice: 'totalPrice',
   eventId: 'eventId',
+  couponId: 'couponId',
   createdAt: 'createdAt',
   updatedAt: 'updatedAt'
 };
@@ -198,8 +204,8 @@ exports.UserAccountStatus = exports.$Enums.UserAccountStatus = {
 };
 
 exports.UserRole = exports.$Enums.UserRole = {
-  user: 'user',
-  admin: 'admin'
+  ATTENDEE: 'ATTENDEE',
+  ORGANIZER: 'ORGANIZER'
 };
 
 exports.EventStatus = exports.$Enums.EventStatus = {
@@ -209,6 +215,7 @@ exports.EventStatus = exports.$Enums.EventStatus = {
 
 exports.BookingStatus = exports.$Enums.BookingStatus = {
   pending: 'pending',
+  confirmed: 'confirmed',
   booking: 'booking',
   cancelled: 'cancelled'
 };

@@ -1,9 +1,35 @@
-
-import { Request, Response } from "express";
+import { NextFunction, Response } from "express";
+import { Prisma } from "../generated/prisma/index.js";
 import { prisma } from "../config/prisma.js";
+import { AuthRequest } from "../middleware/auth.middleware.js";
+import { AppError } from "../utils/AppError.js";
+import { assertEventOwnership } from "../utils/ownership.js";
+import { getParamString } from "../utils/params.js";
+import { sendResponse } from "../utils/response.js";
 
-export const createEvent = async (req: Request, res: Response) => {
+const eventInclude = {
+    organizer: {
+        select: {
+            id: true,
+            firstName: true,
+            lastName: true,
+            email: true,
+            designation: true,
+        },
+    },
+    guests: true,
+} as const;
+
+export const createEvent = async (
+    req: AuthRequest,
+    res: Response,
+    next: NextFunction
+): Promise<void> => {
     try {
+        if (!req.user?.id) {
+            throw new AppError(401, "Unauthorized");
+        }
+
         const {
             name,
             shortDescription,
@@ -13,116 +39,242 @@ export const createEvent = async (req: Request, res: Response) => {
             status,
             location,
             price,
+            totalSeats,
             seat,
-            banner
+            banner,
         } = req.body;
 
-        if (!name || !shortDescription) {
-            return res.status(400).json({
-                success: false,
-                message: "Name and shortDescription are required"
-            });
-        }
+        const resolvedTotalSeats = totalSeats ?? seat ?? 0;
 
         const event = await prisma.event.create({
             data: {
                 name,
                 shortDescription,
-                startTime: startTime ? new Date(startTime) : null,
-                endTime: endTime ? new Date(endTime) : null,
-                description,
+                startTime: startTime ?? null,
+                endTime: endTime ?? null,
+                description: description ?? null,
                 status,
-                location,
-                price: price !== undefined ? Number(price) : null,
-                seat: seat !== undefined ? Number(seat) : null,
-                banner
-            }
+                location: location ?? null,
+                price: price ?? null,
+                totalSeats: resolvedTotalSeats,
+                availableSeats: resolvedTotalSeats,
+                seat: resolvedTotalSeats,
+                banner: banner ?? null,
+                organizerId: req.user.id,
+            },
+            include: eventInclude,
         });
 
-        return res.status(201).json({
-            success: true,
+        sendResponse(res, {
+            statusCode: 201,
             message: "Event created successfully",
-            data: event
+            data: event,
         });
-
     } catch (error) {
-        console.error(error);
-
-        return res.status(500).json({
-            success: false,
-            message: "Internal Server Error"
-        });
+        next(error);
     }
 };
 
-
-//get all event
-
-export const getAllEvents = async (req: Request, res: Response) => {
+export const getAllEvents = async (
+    req: AuthRequest,
+    res: Response,
+    next: NextFunction
+): Promise<void> => {
     try {
-        const events = await prisma.event.findMany({
-            orderBy: {
-                createdAt: "desc"
-            }
-        });
+        const {
+            search,
+            status,
+            location,
+            organizerId,
+            minPrice,
+            maxPrice,
+            startDate,
+            endDate,
+            availableOnly,
+            sortBy = "createdAt",
+            sortOrder = "desc",
+            page = 1,
+            limit = 10,
+        } = req.query as unknown as {
+            search?: string;
+            status?: "draft" | "active";
+            location?: string;
+            organizerId?: string;
+            minPrice?: number;
+            maxPrice?: number;
+            startDate?: Date;
+            endDate?: Date;
+            availableOnly?: boolean;
+            sortBy?: "createdAt" | "startTime" | "price" | "name" | "availableSeats";
+            sortOrder?: "asc" | "desc";
+            page?: number;
+            limit?: number;
+        };
 
-        return res.status(200).json({
-            success: true,
+        const where: Prisma.EventWhereInput = {};
+
+        // Public callers only see active events; organizers may filter their own drafts
+        if (status === "draft" && req.user?.role === "ORGANIZER") {
+            where.status = "draft";
+            where.organizerId = req.user.id;
+        } else if (status === "active") {
+            where.status = "active";
+        } else if (organizerId && req.user?.role === "ORGANIZER" && req.user.id === organizerId) {
+            where.organizerId = organizerId;
+        } else {
+            where.status = "active";
+        }
+
+        if (organizerId && !where.organizerId) {
+            where.organizerId = organizerId;
+        }
+
+        if (search) {
+            where.OR = [
+                { name: { contains: search, mode: "insensitive" } },
+                { shortDescription: { contains: search, mode: "insensitive" } },
+                { description: { contains: search, mode: "insensitive" } },
+                { location: { contains: search, mode: "insensitive" } },
+            ];
+        }
+
+        if (location) {
+            where.location = { contains: location, mode: "insensitive" };
+        }
+
+        if (minPrice !== undefined || maxPrice !== undefined) {
+            where.price = {
+                ...(minPrice !== undefined ? { gte: minPrice } : {}),
+                ...(maxPrice !== undefined ? { lte: maxPrice } : {}),
+            };
+        }
+
+        if (startDate !== undefined || endDate !== undefined) {
+            where.startTime = {
+                ...(startDate !== undefined ? { gte: startDate } : {}),
+                ...(endDate !== undefined ? { lte: endDate } : {}),
+            };
+        }
+
+        if (availableOnly) {
+            where.availableSeats = { gt: 0 };
+        }
+
+        const skip = (page - 1) * limit;
+
+        const [events, total] = await Promise.all([
+            prisma.event.findMany({
+                where,
+                orderBy: { [sortBy]: sortOrder },
+                skip,
+                take: limit,
+                include: eventInclude,
+            }),
+            prisma.event.count({ where }),
+        ]);
+
+        sendResponse(res, {
+            statusCode: 200,
             message: "Events fetched successfully",
-            data: events
+            data: events,
+            meta: {
+                page,
+                limit,
+                total,
+                totalPages: Math.ceil(total / limit) || 1,
+            },
         });
-
     } catch (error) {
-        console.error(error);
-        return res.status(500).json({
-            success: false,
-            message: "Internal Server Error"
-        });
+        next(error);
     }
 };
 
-
-//single id diye tar data ber kora 
-
-export const getEventById = async (req: Request, res: Response) => {
+export const getMyEvents = async (
+    req: AuthRequest,
+    res: Response,
+    next: NextFunction
+): Promise<void> => {
     try {
-        const { id } = req.params;
+        if (!req.user?.id) {
+            throw new AppError(401, "Unauthorized");
+        }
+
+        const page = Number(req.query.page) || 1;
+        const limit = Math.min(Number(req.query.limit) || 10, 100);
+        const skip = (page - 1) * limit;
+
+        const where: Prisma.EventWhereInput = { organizerId: req.user.id };
+
+        const [events, total] = await Promise.all([
+            prisma.event.findMany({
+                where,
+                orderBy: { createdAt: "desc" },
+                skip,
+                take: limit,
+                include: eventInclude,
+            }),
+            prisma.event.count({ where }),
+        ]);
+
+        sendResponse(res, {
+            statusCode: 200,
+            message: "Organizer events fetched successfully",
+            data: events,
+            meta: {
+                page,
+                limit,
+                total,
+                totalPages: Math.ceil(total / limit) || 1,
+            },
+        });
+    } catch (error) {
+        next(error);
+    }
+};
+
+export const getEventById = async (
+    req: AuthRequest,
+    res: Response,
+    next: NextFunction
+): Promise<void> => {
+    try {
+        const id = getParamString(req, "id");
 
         const event = await prisma.event.findUnique({
-            where: { 
-                id: id
-            }
+            where: { id },
+            include: eventInclude,
         });
 
         if (!event) {
-            return res.status(404).json({
-                success: false,
-                message: "Event not found"
-            });
+            throw new AppError(404, "Event not found");
         }
 
-        return res.status(200).json({
-            success: true,
-            message: "Event fetched successfully",
-            data: event
-        });
+        if (event.status === "draft" && event.organizerId !== req.user?.id) {
+            throw new AppError(404, "Event not found");
+        }
 
-    } catch (error) {
-        console.error(error);
-        return res.status(500).json({
-            success: false,
-            message: "Internal Server Error"
+        sendResponse(res, {
+            statusCode: 200,
+            message: "Event fetched successfully",
+            data: event,
         });
+    } catch (error) {
+        next(error);
     }
 };
 
-
-//patch event
-
-
-export const patchEvent = async (req: Request, res: Response) => {
+const updateEventHandler = async (
+    req: AuthRequest,
+    res: Response,
+    next: NextFunction
+): Promise<void> => {
     try {
-        const { id } = req.params;
+        if (!req.user?.id) {
+            throw new AppError(401, "Unauthorized");
+        }
+
+        const id = getParamString(req, "id");
+        const existingEvent = await assertEventOwnership(id, req.user.id);
 
         const {
             name,
@@ -133,121 +285,104 @@ export const patchEvent = async (req: Request, res: Response) => {
             status,
             location,
             price,
+            totalSeats,
             seat,
-            banner
+            banner,
         } = req.body;
+
+        let seatUpdateData: {
+            totalSeats?: number;
+            availableSeats?: number;
+            seat?: number;
+        } = {};
+
+        const requestedTotalSeats = totalSeats ?? (seat !== null ? seat : undefined);
+        if (requestedTotalSeats !== undefined) {
+            const bookedSeats = Math.max(0, existingEvent.totalSeats - existingEvent.availableSeats);
+            if (requestedTotalSeats < bookedSeats) {
+                throw new AppError(
+                    400,
+                    `totalSeats (${requestedTotalSeats}) cannot be less than already booked seats (${bookedSeats})`
+                );
+            }
+            const nextAvailable = requestedTotalSeats - bookedSeats;
+            seatUpdateData = {
+                totalSeats: requestedTotalSeats,
+                availableSeats: nextAvailable,
+                seat: nextAvailable,
+            };
+        }
 
         const event = await prisma.event.update({
             where: { id },
             data: {
                 ...(name !== undefined && { name }),
                 ...(shortDescription !== undefined && { shortDescription }),
-                ...(startTime !== undefined && {
-                    startTime: startTime ? new Date(startTime) : null
-                }),
-                ...(endTime !== undefined && {
-                    endTime: endTime ? new Date(endTime) : null
-                }),
+                ...(startTime !== undefined && { startTime }),
+                ...(endTime !== undefined && { endTime }),
                 ...(description !== undefined && { description }),
                 ...(status !== undefined && { status }),
                 ...(location !== undefined && { location }),
-                ...(price !== undefined && {
-                    price: price === null ? null : Number(price)
-                }),
-                ...(seat !== undefined && {
-                    seat: seat === null ? null : Number(seat)
-                }),
-                ...(banner !== undefined && { banner })
-            }
+                ...(price !== undefined && { price }),
+                ...(banner !== undefined && { banner }),
+                ...seatUpdateData,
+            },
+            include: eventInclude,
         });
 
-        return res.status(200).json({
-            success: true,
+        sendResponse(res, {
+            statusCode: 200,
             message: "Event updated successfully",
-            data: event
+            data: event,
         });
-
     } catch (error) {
-        console.error(error);
-
-        return res.status(500).json({
-            success: false,
-            message: "Internal Server Error"
-        });
+        next(error);
     }
 };
 
+export const patchEvent = updateEventHandler;
+export const putEvent = updateEventHandler;
 
-//put event
-
-export const putEvent = async (req: Request, res: Response) => {
+export const deleteEvent = async (
+    req: AuthRequest,
+    res: Response,
+    next: NextFunction
+): Promise<void> => {
     try {
-        const { id } = req.params;
+        if (!req.user?.id) {
+            throw new AppError(401, "Unauthorized");
+        }
 
-        const {
-            name,
-            shortDescription,
-            startTime,
-            endTime,
-            description,
-            status,
-            location,
-            price,
-            seat,
-            banner
-        } = req.body;
+        const id = getParamString(req, "id");
+        await assertEventOwnership(id, req.user.id);
 
-        const event = await prisma.event.update({
-            where: { id },
-            data: {
-                name,
-                shortDescription,
-                startTime: startTime ? new Date(startTime) : undefined,
-                endTime: endTime ? new Date(endTime) : undefined,
-                description,
-                status,
-                location,
-                price: price !== undefined ? Number(price) : undefined,
-                seat: seat !== undefined ? Number(seat) : undefined,
-                banner
-            }
+        const activeBookingsCount = await prisma.booking.count({
+            where: {
+                eventId: id,
+                status: { in: ["pending", "confirmed", "booking"] },
+            },
         });
 
-        return res.status(200).json({
-            success: true,
-            message: "Event updated successfully",
-            data: event
-        });
+        if (activeBookingsCount > 0) {
+            throw new AppError(
+                409,
+                "Cannot delete an event that has active or pending bookings"
+            );
+        }
 
+        await prisma.$transaction([
+            prisma.payment.deleteMany({ where: { eventId: id } }),
+            prisma.booking.deleteMany({ where: { eventId: id } }),
+            prisma.guest.deleteMany({ where: { eventId: id } }),
+            prisma.coupon.deleteMany({ where: { eventId: id } }),
+            prisma.event.delete({ where: { id } }),
+        ]);
+
+        sendResponse(res, {
+            statusCode: 200,
+            message: "Event deleted successfully",
+        });
     } catch (error) {
-        console.error(error);
-        return res.status(500).json({
-            success: false,
-            message: "Internal Server Error"
-        });
-    }
-};
-
-// delete event
-
-export const deleteEvent = async (req: Request, res: Response) => {
-    try {
-        const { id } = req.params;
-
-        await prisma.event.delete({
-            where: { id }
-        });
-
-        return res.status(200).json({
-            success: true,
-            message: "Event deleted successfully"
-        });
-
-    } catch (error) {
-        console.error(error);
-        return res.status(500).json({
-            success: false,
-            message: "Internal Server Error"
-        });
+        next(error);
     }
 };

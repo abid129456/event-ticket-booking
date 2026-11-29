@@ -1,171 +1,197 @@
-
-import { Request, Response } from "express";
+import { NextFunction, Request, Response } from "express";
 import { prisma } from "../config/prisma.js";
+import { AuthRequest } from "../middleware/auth.middleware.js";
+import { AppError } from "../utils/AppError.js";
+import { assertEventOwnership } from "../utils/ownership.js";
+import { getParamString } from "../utils/params.js";
+import { sendResponse } from "../utils/response.js";
 
-// Create Coupon
-export const createCoupon = async (req: Request, res: Response) => {
+export const createCoupon = async (
+    req: AuthRequest,
+    res: Response,
+    next: NextFunction
+): Promise<void> => {
     try {
+        if (!req.user?.id) {
+            throw new AppError(401, "Unauthorized");
+        }
+
         const { code, discount, eventId } = req.body;
 
-        if (!code || discount === undefined || !eventId) {
-            return res.status(400).json({
-                success: false,
-                message: "Code, discount and eventId are required"
-            });
+        await assertEventOwnership(eventId, req.user.id);
+
+        const existingCoupon = await prisma.coupon.findFirst({
+            where: {
+                eventId,
+                code,
+            },
+        });
+
+        if (existingCoupon) {
+            throw new AppError(409, "Coupon code already exists for this event");
         }
 
         const coupon = await prisma.coupon.create({
             data: {
                 code,
-                discount: Number(discount),
-                eventId
-            }
+                discount,
+                eventId,
+            },
         });
 
-        return res.status(201).json({
-            success: true,
+        sendResponse(res, {
+            statusCode: 201,
             message: "Coupon created successfully",
-            data: coupon
+            data: coupon,
         });
-
     } catch (error) {
-        return res.status(500).json({
-            success: false,
-            message: "Failed to create coupon"
-        });
+        next(error);
     }
 };
 
-
-
-// Get All Coupons
-export const getCoupons = async (req: Request, res: Response) => {
+export const getCoupons = async (
+    req: Request,
+    res: Response,
+    next: NextFunction
+): Promise<void> => {
     try {
+        const eventId = typeof req.query.eventId === "string" ? req.query.eventId : undefined;
+
         const coupons = await prisma.coupon.findMany({
+            where: eventId ? { eventId } : undefined,
             orderBy: {
-                createdAt: "desc"
-            }
+                createdAt: "desc",
+            },
         });
 
-        return res.status(200).json({
-            success: true,
+        sendResponse(res, {
+            statusCode: 200,
             message: "Coupons retrieved successfully",
-            data: coupons
+            data: coupons,
         });
-
     } catch (error) {
-        return res.status(500).json({
-            success: false,
-            message: "Failed to get coupons"
-        });
+        next(error);
     }
 };
 
-
-
-// Get Coupon By ID
-export const getCouponById = async (req: Request, res: Response) => {
+export const getCouponById = async (
+    req: Request,
+    res: Response,
+    next: NextFunction
+): Promise<void> => {
     try {
-        const { id } = req.params;
+        const id = getParamString(req, "id");
 
         const coupon = await prisma.coupon.findUnique({
-            where: { id }
+            where: { id },
         });
 
         if (!coupon) {
-            return res.status(404).json({
-                success: false,
-                message: "Coupon not found"
-            });
+            throw new AppError(404, "Coupon not found");
         }
 
-        return res.status(200).json({
-            success: true,
+        sendResponse(res, {
+            statusCode: 200,
             message: "Coupon retrieved successfully",
-            data: coupon
+            data: coupon,
         });
-
     } catch (error) {
-        return res.status(500).json({
-            success: false,
-            message: "Failed to get coupon"
-        });
+        next(error);
     }
 };
 
-
-
-// Update Coupon patch
-export const updateCoupon = async (req: Request, res: Response) => {
+export const updateCoupon = async (
+    req: AuthRequest,
+    res: Response,
+    next: NextFunction
+): Promise<void> => {
     try {
-        const { id } = req.params;
+        if (!req.user?.id) {
+            throw new AppError(401, "Unauthorized");
+        }
 
-        const coupon = await prisma.coupon.findUnique({
-            where: { id }
+        const id = getParamString(req, "id");
+
+        const existingCoupon = await prisma.coupon.findUnique({
+            where: { id },
         });
 
-        if (!coupon) {
-            return res.status(404).json({
-                success: false,
-                message: "Coupon not found"
-            });
+        if (!existingCoupon) {
+            throw new AppError(404, "Coupon not found");
         }
+
+        await assertEventOwnership(existingCoupon.eventId, req.user.id);
 
         const { code, discount, eventId } = req.body;
+        const targetEventId = eventId ?? existingCoupon.eventId;
+
+        if (eventId && eventId !== existingCoupon.eventId) {
+            await assertEventOwnership(eventId, req.user.id);
+        }
+
+        if (code && (code !== existingCoupon.code || targetEventId !== existingCoupon.eventId)) {
+            const duplicate = await prisma.coupon.findFirst({
+                where: {
+                    eventId: targetEventId,
+                    code,
+                    id: { not: id },
+                },
+            });
+            if (duplicate) {
+                throw new AppError(409, "Coupon code already exists for this event");
+            }
+        }
 
         const updatedCoupon = await prisma.coupon.update({
             where: { id },
             data: {
-                code,
-                discount: discount !== undefined ? Number(discount) : undefined,
-                eventId
-            }
+                ...(code !== undefined && { code }),
+                ...(discount !== undefined && { discount }),
+                ...(eventId !== undefined && { eventId }),
+            },
         });
 
-        return res.status(200).json({
-            success: true,
+        sendResponse(res, {
+            statusCode: 200,
             message: "Coupon updated successfully",
-            data: updatedCoupon
+            data: updatedCoupon,
         });
-
     } catch (error) {
-        return res.status(500).json({
-            success: false,
-            message: "Failed to update coupon"
-        });
+        next(error);
     }
 };
 
-
-// Delete Coupon
-export const deleteCoupon = async (req: Request, res: Response) => {
+export const deleteCoupon = async (
+    req: AuthRequest,
+    res: Response,
+    next: NextFunction
+): Promise<void> => {
     try {
-        const { id } = req.params;
+        if (!req.user?.id) {
+            throw new AppError(401, "Unauthorized");
+        }
+
+        const id = getParamString(req, "id");
 
         const coupon = await prisma.coupon.findUnique({
-            where: { id }
+            where: { id },
         });
 
         if (!coupon) {
-            return res.status(404).json({
-                success: false,
-                message: "Coupon not found"
-            });
+            throw new AppError(404, "Coupon not found");
         }
 
+        await assertEventOwnership(coupon.eventId, req.user.id);
+
         await prisma.coupon.delete({
-            where: { id }
+            where: { id },
         });
 
-        return res.status(200).json({
-            success: true,
-            message: "Coupon deleted successfully"
+        sendResponse(res, {
+            statusCode: 200,
+            message: "Coupon deleted successfully",
         });
-
     } catch (error) {
-        return res.status(500).json({
-            success: false,
-            message: "Failed to delete coupon"
-        });
+        next(error);
     }
 };

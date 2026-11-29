@@ -1,9 +1,6 @@
 // This is your Prisma schema file,
 // learn more about it in the docs: https://pris.ly/d/prisma-schema
 
-// Looking for ways to speed up your queries, or scale easily with your serverless or edge functions?
-// Try Prisma Accelerate: https://pris.ly/cli/accelerate-init
-
 generator client {
   provider = "prisma-client-js"
   output   = "../src/generated/prisma"
@@ -25,8 +22,8 @@ enum UserAccountStatus {
 // ========================
 
 enum UserRole {
-  user
-  admin
+  ATTENDEE
+  ORGANIZER
 }
 
 model User {
@@ -39,8 +36,9 @@ model User {
   designation       String?
   status            UserAccountStatus @default(active)
   emailVerification Boolean           @default(false)
-  role              UserRole          @default(user)
+  role              UserRole          @default(ATTENDEE)
 
+  events   Event[]   @relation("OrganizerEvents")
   bookings Booking[]
   payments Payment[]
 
@@ -68,7 +66,12 @@ model Event {
   location         String?
   price            Int?
   seat             Int?
+  totalSeats       Int         @default(0)
+  availableSeats   Int         @default(0)
   banner           String?
+
+  organizerId String @db.ObjectId
+  organizer   User   @relation("OrganizerEvents", fields: [organizerId], references: [id])
 
   guests   Guest[]
   coupons  Coupon[]
@@ -90,8 +93,7 @@ model Guest {
   company          String
   shortDescription String
 
-  event Event @relation(fields: [eventId], references: [id])
-
+  event   Event  @relation(fields: [eventId], references: [id])
   eventId String @db.ObjectId
 
   createdAt DateTime @default(now())
@@ -110,6 +112,7 @@ model Coupon {
   eventId String @db.ObjectId
   event   Event  @relation(fields: [eventId], references: [id])
 
+  bookings Booking[]
   payments Payment[]
 
   createdAt DateTime @default(now())
@@ -122,21 +125,25 @@ model Coupon {
 
 enum BookingStatus {
   pending
+  confirmed
   booking
   cancelled
 }
 
 model Booking {
-  id     String @id @default(auto()) @map("_id") @db.ObjectId
-  userId String @db.ObjectId
-
-  status BookingStatus @default(pending)
+  id         String        @id @default(auto()) @map("_id") @db.ObjectId
+  userId     String        @db.ObjectId
+  status     BookingStatus @default(pending)
+  quantity   Int           @default(1)
+  totalPrice Int           @default(0)
 
   user User @relation(fields: [userId], references: [id])
 
   eventId String @db.ObjectId
+  event   Event  @relation(fields: [eventId], references: [id])
 
-  event Event @relation(fields: [eventId], references: [id])
+  couponId String? @db.ObjectId
+  coupon   Coupon? @relation(fields: [couponId], references: [id])
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -157,13 +164,11 @@ enum PaymentStatus {
 model Payment {
   id String @id @default(auto()) @map("_id") @db.ObjectId
 
-  price Int
-
+  price  Int
   status PaymentStatus @default(pending)
 
   userId String @db.ObjectId
-
-  user User @relation(fields: [userId], references: [id])
+  user   User   @relation(fields: [userId], references: [id])
 
   eventId String @db.ObjectId
   event   Event  @relation(fields: [eventId], references: [id])

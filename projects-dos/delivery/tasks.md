@@ -1,0 +1,11 @@
+# Delivery Task Breakdown (5 Tasks)
+
+This tracker organizes the completion, specification alignment, testing preparation, and documentation of the **Event & Ticket Booking REST API** into **5 tasks**.
+
+| Task | Title | Status | Scope Summary |
+| --- | --- | --- | --- |
+| **Task 1** | Repository Audit, Workflow Docs & Environment Baseline | `Done` | Audited existing `prisma/`, `src/`, `package.json`, and TypeScript baseline; created `projects-dos/delivery/tasks.md`, `notes.md`, and `question.md`; added `.env.example`; updated `readme.md`; recorded all 6 product decisions. |
+| **Task 2** | Schema Alignment, Auth/RBAC & Core Middleware | `Done` | Installed `zod`, `resend`, `express-rate-limit`; migrated `UserRole` (`ATTENDEE`, `ORGANIZER`), `Event` (`organizerId`, `totalSeats`, `availableSeats`), and `Booking` (`quantity`, `totalPrice`, `confirmed`); migrated legacy MongoDB records via `scripts/migrate-legacy.ts`; fixed auth bugs and added RBAC (`authorizeRoles`), Zod validation, rate limiting, and standardized `{ success, message, data, meta }` error/response utilities. |
+| **Task 3** | Event Discovery, Ownership Rules & Extra Modules | `Done` | Implemented RESTful Event routes + legacy aliases, public search/filter/sort/pagination + `meta`, and organizer ownership enforcement (`assertEventOwnership`); fixed Express 5 `req.params.id` typing via `getParamString`; restricted `Guest` and `Coupon` CRUD to the owning `ORGANIZER` and aligned `Payment` authorization & confirmation. |
+| **Task 4** | Booking Inventory Lifecycle & Resend Email Service | `Done` | Secured booking endpoints (`req.user.id`), validated active events, event dates, seat availability, and coupon-discounted `totalPrice`; implemented atomic conditional seat decrement on confirmation and restoration on cancellation (`runWithTransactionFallback` supporting replica sets & standalone MongoDB); integrated non-blocking Resend emails for registration, booking confirmation, and cancellation. |
+| **Task 5** | Type-Check, Build, API Testing Prep & Final Docs | `Done` | Verified `npm run typecheck` (0 errors), `npm run build` (`dist/`), `prisma db push`, and `npm test` (11/11 tests passing); finalized `readme.md` and `projects-dos/delivery/notes.md`. |
